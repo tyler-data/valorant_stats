@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Valorant Aim Coach</title>
+<meta name="description" content="Live Valorant stats turned into AimPro training prescriptions.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <div class="logo">AIM<span>COACH</span></div>
+    <div id="accountArea" class="account-area"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>Your stats, turned into a training plan.</h1>
+    <p class="sub">Look up a Riot ID to pull live stats from the HenrikDev API, then generate an AimPro routine built from what's actually weak in your game.</p>
+
+    <form id="searchForm" class="search-card">
+      <div class="field grow">
+        <label for="riotId">Riot ID</label>
+        <input id="riotId" type="text" placeholder="Name#TAG" autocomplete="off" spellcheck="false" required>
+      </div>
+      <div class="field">
+        <label for="region">Region</label>
+        <select id="region"></select>
+      </div>
+      <button class="btn btn-primary" type="submit">Look up</button>
+    </form>
+
+    <div class="presets">
+      <span class="muted">Try a preset:</span>
+      <span id="presetButtons"></span>
+    </div>
+    <p id="status" class="status" role="status"></p>
+    <p id="banner" class="banner" hidden></p>
+  </section>
+
+  <!-- password reset (shown when arriving from a reset link) -->
+  <section id="resetPanel" class="panel" hidden>
+    <h3>Set a new password</h3>
+    <form id="resetForm" class="inline-form wrap-fields">
+      <div class="field" id="resetEmailField" hidden>
+        <label for="resetEmail">Email</label>
+        <input id="resetEmail" type="email" autocomplete="email">
+      </div>
+      <div class="field" id="resetCodeField" hidden>
+        <label for="resetCode">Code from the email</label>
+        <input id="resetCode" type="text" inputmode="numeric" placeholder="6-digit code">
+      </div>
+      <div class="field grow">
+        <label for="resetPassword">New password</label>
+        <input id="resetPassword" type="password" autocomplete="new-password" required>
+      </div>
+      <button class="btn btn-primary" type="submit">Reset password</button>
+    </form>
+    <p id="resetStatus" class="status"></p>
+  </section>
+
+  <section id="results" hidden>
+    <div class="player-card">
+      <img id="cardImg" alt="" width="96" height="96">
+      <div class="player-meta">
+        <h2 id="playerName"></h2>
+        <p id="playerSub" class="muted"></p>
+      </div>
+      <div id="rankBox" class="rank-box"></div>
+    </div>
+
+    <div class="tiles" id="tiles"></div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Top agents</h3>
+        <div id="topAgents" class="bars"></div>
+      </div>
+      <div class="panel">
+        <h3>Top maps</h3>
+        <div id="topMaps" class="bars"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Recent matches</h3>
+      <div id="matchList" class="matches"></div>
+    </div>
+
+    <div class="panel">
+      <h3>AimPro prescription</h3>
+      <p class="muted">Generate a routine (~18 min) from the stats above.</p>
+      <button id="generateBtn" class="btn btn-primary" type="button">Generate prescription</button>
+      <p id="rxStatus" class="status"></p>
+      <div id="prescription"></div>
+    </div>
+  </section>
+
+  <section id="savedPanel" class="panel" hidden>
+    <h3>Your saved prescriptions</h3>
+    <div id="savedList" class="saved-list"></div>
+    <div id="savedDetail"></div>
+  </section>
+
+  <section id="profilePanel" class="panel" hidden>
+    <h3>Your profile</h3>
+    <form id="profileForm" class="inline-form wrap-fields">
+      <div class="field">
+        <label for="pName">Riot name</label>
+        <input id="pName" type="text" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="pTag">Tag</label>
+        <input id="pTag" type="text" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="pRegion">Region</label>
+        <select id="pRegion"></select>
+      </div>
+      <div class="field grow">
+        <label for="pTracker">Tracker.gg link (optional)</label>
+        <input id="pTracker" type="url" placeholder="https://tracker.gg/valorant/profile/…">
+      </div>
+      <button class="btn" type="submit">Save profile</button>
+    </form>
+    <p id="profileStatus" class="status"></p>
+  </section>
+
+  <section id="setupPanel" class="panel" hidden>
+    <h3>Email setup (owner)</h3>
+    <p class="muted">Verification and password-reset emails are sent with <a href="https://resend.com" target="_blank" rel="noopener">Resend</a>. The API key is stored on the server only and is never shown again — this screen only reports whether one is configured.</p>
+    <p id="setupState" class="status"></p>
+    <form id="setupForm" class="inline-form wrap-fields">
+      <div class="field grow">
+        <label for="sApiKey">Resend API key</label>
+        <input id="sApiKey" type="password" placeholder="Leave blank to keep the current key" autocomplete="off">
+      </div>
+      <div class="field grow">
+        <label for="sFrom">From address</label>
+        <input id="sFrom" type="text" placeholder="onboarding@resend.dev" autocomplete="off">
+      </div>
+      <div class="field grow">
+        <label for="sBaseUrl">App base URL (for email links)</label>
+        <input id="sBaseUrl" type="url" placeholder="https://your-domain.example">
+      </div>
+      <button class="btn btn-primary" type="submit">Save email setup</button>
+      <button class="btn btn-ghost" type="button" id="sClearKey">Remove key</button>
+    </form>
+    <p class="muted small">Note: with the default From address (onboarding@resend.dev), Resend only delivers to the Resend account owner's own email address until a sending domain is verified in Resend. If no app base URL is set, emails carry a paste-in code instead of a link.</p>
+    <p id="setupStatus" class="status"></p>
+  </section>
+
+  <section class="panel">
+    <h3>How it works</h3>
+    <ul class="how">
+      <li>Stats come live from the <strong>HenrikDev API</strong> every time you look a player up — nothing is stored or cached. ADR and ACS are computed from standard queues only (competitive / unrated / swiftplay) so deathmatch doesn't skew them.</li>
+      <li>The prescription engine reads your aggregates — headshot %, ADR, ACS, K/D, top maps — and builds an AimPro routine aimed at the weakest area.</li>
+      <li><strong>AimPro has no per-drill deep links.</strong> Only two routes exist: Val Drills and Target Drills. So every step gives you the exact drill name and its NO. code to search inside AimPro.</li>
+      <li>Signed-in users get every generated prescription saved with its date, ready to re-open or re-run.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap footer">
+  <p><a href="https://tyler-data.github.io/Site/" target="_blank" rel="noopener">Made by Tyler</a> · Data from the <a href="https://henrikdev.xyz" target="_blank" rel="noopener">HenrikDev API</a> · Drills at <a href="https://aimpro.world" target="_blank" rel="noopener">AimPro</a> · Not affiliated with Riot Games.</p>
+</footer>
+
+<dialog id="authDialog">
+  <div class="dialog-card">
+    <h3 id="authTitle">Sign in</h3>
+
+    <form id="authForm">
+      <div class="field">
+        <label for="aEmail">Email</label>
+        <input id="aEmail" type="email" autocomplete="email" required>
+      </div>
+      <div class="field">
+        <label for="aPassword">Password</label>
+        <input id="aPassword" type="password" autocomplete="current-password" required>
+      </div>
+      <p id="authStatus" class="status"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" type="submit" id="authSubmit">Sign in</button>
+        <button class="btn btn-ghost" type="button" id="authClose">Close</button>
+      </div>
+    </form>
+
+    <div id="pendingBox" hidden>
+      <p class="status error" id="pendingMsg">Check your email to verify your account before signing in.</p>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="resendBtn">Resend verification email</button>
+      </div>
+      <form id="codeForm" class="inline-form">
+        <div class="field grow">
+          <label for="aCode">…or paste the code from the email</label>
+          <input id="aCode" type="text" inputmode="numeric" placeholder="6-digit code" autocomplete="one-time-code">
+        </div>
+        <button class="btn" type="submit">Verify</button>
+      </form>
+      <p id="codeStatus" class="status"></p>
+    </div>
+
+    <p class="auth-links">
+      <button class="linklike" type="button" id="authToggle">Need an account? Sign up</button>
+      <span aria-hidden="true">·</span>
+      <button class="linklike" type="button" id="forgotBtn">Forgot password</button>
+    </p>
+    <form id="forgotForm" class="inline-form" hidden>
+      <div class="field grow">
+        <label for="fEmail">Email for the reset link</label>
+        <input id="fEmail" type="email" autocomplete="email">
+      </div>
+      <button class="btn" type="submit">Send reset link</button>
+    </form>
+    <p id="forgotStatus" class="status"></p>
+
+    <p class="discord-line">Discord sign-in — coming soon</p>
+    <p class="made-by"><a href="https://tyler-data.github.io/Site/" target="_blank" rel="noopener">Made by Tyler</a></p>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
