@@ -88,7 +88,10 @@ app.post("/api/signup", async (req, res) => {
 
   if (isFirst) {
     signInUser(res, user.id);
-    return res.json({ user: publicUser(user), verified: true });
+    // The owner is verified at creation, so their personal API token is
+    // issued right away — plaintext in this response only, never again.
+    const apiToken = auth.issueApiToken(user.id);
+    return res.json({ user: publicUser(user), verified: true, apiToken });
   }
 
   const pair = auth.createEmailToken(user.id, "verify", VERIFY_TTL_MS);
@@ -141,9 +144,13 @@ app.post("/api/resend-verification", async (req, res) => {
   res.json({ ok: true, emailSent: result.sent, resendConfigured: result.configured });
 });
 
+/* Marks the account verified, signs the user in, and issues their personal
+ * API token. Returns the plaintext token — each caller decides how it gets
+ * its single reveal (JSON response, or the one-time reveal cookie). */
 function activateUser(res, user) {
   db.prepare("UPDATE users SET verified = 1 WHERE id = ?").run(user.id);
   signInUser(res, user.id);
+  return auth.issueApiToken(user.id);
 }
 
 /* Link from the verification email. */
@@ -152,7 +159,10 @@ app.get("/verify", (req, res) => {
   if (!row) return res.redirect("/?verify_error=1");
   const user = db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id);
   if (!user) return res.redirect("/?verify_error=1");
-  activateUser(res, user);
+  const apiToken = activateUser(res, user);
+  // A redirect can't carry the plaintext in its body — park it in a
+  // short-lived httpOnly cookie the page claims once via /api/api-token/reveal.
+  auth.setTokenRevealCookie(res, apiToken);
   res.redirect("/?verified=1");
 });
 
@@ -163,8 +173,8 @@ app.post("/api/verify-code", (req, res) => {
   if (!user) return res.status(400).json({ error: "No account with that email." });
   const row = auth.consumeEmailToken({ userId: user.id, type: "verify", code: (code || "").trim() });
   if (!row) return res.status(400).json({ error: "That code is invalid or expired. Request a new verification email." });
-  activateUser(res, user);
-  res.json({ user: publicUser({ ...user, verified: 1 }) });
+  const apiToken = activateUser(res, user);
+  res.json({ user: publicUser({ ...user, verified: 1 }), apiToken });
 });
 
 /* ---------- password reset ---------- */
@@ -203,7 +213,34 @@ app.post("/api/reset-password", (req, res) => {
   const { salt, hash } = auth.hashPassword(password);
   db.prepare("UPDATE users SET password_hash = ?, password_salt = ?, verified = 1 WHERE id = ?").run(hash, salt, user.id);
   signInUser(res, user.id); // signed in after reset
-  res.json({ user: publicUser({ ...user, verified: 1 }) });
+  // A reset also verifies the account; if it never got an API token (e.g. it
+  // was still pending), issue one now — an existing token is left untouched.
+  const apiToken = auth.getApiTokenInfo(user.id).hasToken ? null : auth.issueApiToken(user.id);
+  res.json({ user: publicUser({ ...user, verified: 1 }), ...(apiToken ? { apiToken } : {}) });
+});
+
+/* ---------- personal API token ---------- */
+app.get("/api/api-token", auth.requireAuth, (req, res) => {
+  res.json(auth.getApiTokenInfo(req.user.id));
+});
+
+/* Serves both "Generate" (no token yet) and "Regenerate" (replaces the old
+ * one, which stops working immediately). Plaintext is returned here once. */
+app.post("/api/api-token/regenerate", auth.requireSession, (req, res) => {
+  const apiToken = auth.issueApiToken(req.user.id);
+  res.json({ apiToken, ...auth.getApiTokenInfo(req.user.id) });
+});
+
+app.post("/api/api-token/revoke", auth.requireSession, (req, res) => {
+  auth.revokeApiToken(req.user.id);
+  res.json({ ok: true, ...auth.getApiTokenInfo(req.user.id) });
+});
+
+/* Claims the one-time token reveal parked by the /verify redirect. */
+app.get("/api/api-token/reveal", auth.requireSession, (req, res) => {
+  const apiToken = auth.readTokenRevealCookie(req);
+  if (apiToken) auth.clearTokenRevealCookie(res);
+  res.json({ apiToken: apiToken || null });
 });
 
 /* ---------- owner-only Email setup ---------- */
@@ -243,7 +280,7 @@ app.post("/api/profile", auth.requireAuth, (req, res) => {
 });
 
 /* ---------- live stats (server-side proxy) ---------- */
-app.get("/api/stats", async (req, res) => {
+app.get("/api/stats", auth.rejectInvalidApiToken, async (req, res) => {
   const { name, tag } = req.query;
   const region = REGIONS.includes(req.query.region) ? req.query.region : "na";
   if (!name || !tag) return res.status(400).json({ error: "Provide a Riot ID name and tag." });
@@ -256,7 +293,7 @@ app.get("/api/stats", async (req, res) => {
 });
 
 /* ---------- prescriptions ---------- */
-app.post("/api/prescriptions/generate", async (req, res) => {
+app.post("/api/prescriptions/generate", auth.rejectInvalidApiToken, async (req, res) => {
   const { name, tag } = req.body || {};
   const region = REGIONS.includes(req.body?.region) ? req.body.region : "na";
   if (!name || !tag) return res.status(400).json({ error: "Provide a Riot ID name and tag." });
