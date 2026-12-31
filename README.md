@@ -36,6 +36,13 @@ Environment (`.env`):
 - Sign-up creates a **pending** account and emails a single-use verification link (24h expiry) via Resend. Sign-in is blocked while pending, with a resend option and a paste-in code alternative.
 - Forgot password emails a single-use reset link (1h expiry); after resetting, the user is signed in.
 - The **first account** created in an empty database is the owner and is auto-verified (so the owner can configure email). Accounts that existed before verified sign-up are grandfathered as verified.
+- The sign-up form states what the email is for, right under the email field: verification and password resets only — no marketing, no spam, never shared.
+
+### Personal API tokens
+
+- When an account becomes verified (including the auto-verified owner), it is issued a personal API token: `vac_` + 32 random bytes (base64url). Only a SHA-256 hash and the last-4 hint are stored; the plaintext is shown **exactly once**, at issuance.
+- The signed-in **API token** section shows whether a token exists (hint + created date + last used), and offers **Regenerate** (old token dies immediately, new plaintext shown once) and **Revoke**. Accounts with no token (e.g. grandfathered ones) get a **Generate** button there instead. Token management requires a signed-in session — a token cannot mint or kill tokens.
+- API auth: send `Authorization: Bearer <token>` instead of the session cookie on `GET /api/stats`, `POST /api/prescriptions/generate`, and the saved profile/prescription reads (`GET /api/prescriptions`, `GET /api/prescriptions/:id`, `GET /api/me`). A token authenticates as its owning user only, and each use stamps `last_used_at`. Presenting a wrong or revoked token is a hard **401** — never a silent downgrade to anonymous.
 
 ### Email setup (owner only)
 
