@@ -128,6 +128,18 @@
     <p id="profileStatus" class="status"></p>
   </section>
 
+  <section id="apiTokenPanel" class="panel" hidden>
+    <h3>Your API token</h3>
+    <p class="muted">Call the stats and prescription endpoints as your account by sending this token as <code>Authorization: Bearer &lt;token&gt;</code>. The full token is shown only once, when it's created — after that, only its last 4 characters are ever displayed.</p>
+    <p id="apiTokenState" class="status"></p>
+    <div id="apiTokenReveal" class="token-reveal" hidden>
+      <p class="status ok">Here's your new token — copy it now, you won't be able to see it again:</p>
+      <code id="apiTokenValue" class="token-value"></code>
+    </div>
+    <div class="dialog-actions" id="apiTokenActions"></div>
+    <p id="apiTokenStatus" class="status"></p>
+  </section>
+
   <section id="setupPanel" class="panel" hidden>
     <h3>Email setup (owner)</h3>
     <p class="muted">Verification and password-reset emails are sent with <a href="https://resend.com" target="_blank" rel="noopener">Resend</a>. The API key is stored on the server only and is never shown again — this screen only reports whether one is configured.</p>
@@ -175,6 +187,7 @@
       <div class="field">
         <label for="aEmail">Email</label>
         <input id="aEmail" type="email" autocomplete="email" required>
+        <p id="emailPurpose" class="field-note" hidden>Used only to verify your account and for password resets — no marketing, no spam, never shared.</p>
       </div>
       <div class="field">
         <label for="aPassword">Password</label>

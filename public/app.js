@@ -31,6 +31,12 @@ const els = {
   setupState: $("setupState"),
   setupForm: $("setupForm"),
   setupStatus: $("setupStatus"),
+  apiTokenPanel: $("apiTokenPanel"),
+  apiTokenState: $("apiTokenState"),
+  apiTokenReveal: $("apiTokenReveal"),
+  apiTokenValue: $("apiTokenValue"),
+  apiTokenActions: $("apiTokenActions"),
+  apiTokenStatus: $("apiTokenStatus"),
   resetPanel: $("resetPanel"),
   resetForm: $("resetForm"),
   resetStatus: $("resetStatus"),
@@ -41,6 +47,9 @@ let currentUser = null;
 let currentProfile = null;
 let currentLookup = null; // { name, tag, region }
 let resetToken = null;
+/* A freshly issued API token's plaintext, handed over by a sign-up / verify /
+ * reset response. Shown exactly once in the API token panel, then dropped. */
+let pendingTokenReveal = null;
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -99,6 +108,7 @@ function renderSignedInPanels() {
   const signedIn = !!currentUser;
   els.profilePanel.hidden = !signedIn;
   els.savedPanel.hidden = !signedIn;
+  els.apiTokenPanel.hidden = !signedIn;
   els.setupPanel.hidden = !(signedIn && currentUser.isOwner);
   if (signedIn) {
     if (currentProfile) {
@@ -108,6 +118,7 @@ function renderSignedInPanels() {
       $("pTracker").value = currentProfile.tracker_link || "";
     }
     loadSaved();
+    loadApiToken();
     if (currentUser.isOwner) loadSetup();
   }
 }
@@ -118,6 +129,10 @@ async function refreshMe() {
   currentProfile = profile;
   renderAccount();
   renderSignedInPanels();
+  if (currentUser && pendingTokenReveal) {
+    showApiTokenReveal(pendingTokenReveal);
+    pendingTokenReveal = null;
+  }
 }
 
 /* ---------- stats rendering ---------- */
@@ -366,6 +381,67 @@ els.profileForm.addEventListener("submit", async (ev) => {
   }
 });
 
+/* ---------- personal API token ---------- */
+function showApiTokenReveal(token) {
+  els.apiTokenValue.textContent = token;
+  els.apiTokenReveal.hidden = false;
+}
+
+async function loadApiToken() {
+  if (!currentUser) return;
+  try {
+    const info = await api("/api/api-token");
+    els.apiTokenActions.textContent = "";
+    if (info.hasToken) {
+      const created = info.createdAt ? new Date(info.createdAt.replace(" ", "T") + "Z").toLocaleDateString(undefined, { dateStyle: "medium" }) : "";
+      const used = info.lastUsedAt ? ` · last used ${new Date(info.lastUsedAt.replace(" ", "T") + "Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : " · never used";
+      setStatus(els.apiTokenState, `Active token ending in ••••${info.hint}${created ? ` · created ${created}` : ""}${used}`, "ok");
+      const regen = document.createElement("button");
+      regen.className = "btn";
+      regen.type = "button";
+      regen.textContent = "Regenerate token";
+      regen.addEventListener("click", regenerateApiToken);
+      const revoke = document.createElement("button");
+      revoke.className = "btn btn-ghost";
+      revoke.type = "button";
+      revoke.textContent = "Revoke token";
+      revoke.addEventListener("click", revokeApiToken);
+      els.apiTokenActions.append(regen, revoke);
+    } else {
+      setStatus(els.apiTokenState, "You don't have an API token yet.");
+      const gen = document.createElement("button");
+      gen.className = "btn btn-primary";
+      gen.type = "button";
+      gen.textContent = "Generate API token";
+      gen.addEventListener("click", regenerateApiToken);
+      els.apiTokenActions.append(gen);
+    }
+  } catch { /* panel is best-effort */ }
+}
+
+async function regenerateApiToken() {
+  try {
+    const r = await api("/api/api-token/regenerate", { method: "POST" });
+    showApiTokenReveal(r.apiToken);
+    setStatus(els.apiTokenStatus, "New token created — any previous token no longer works.", "ok");
+    loadApiToken();
+  } catch (e) {
+    setStatus(els.apiTokenStatus, e.message, "error");
+  }
+}
+
+async function revokeApiToken() {
+  try {
+    await api("/api/api-token/revoke", { method: "POST" });
+    els.apiTokenReveal.hidden = true;
+    els.apiTokenValue.textContent = "";
+    setStatus(els.apiTokenStatus, "Token revoked — it no longer works.", "ok");
+    loadApiToken();
+  } catch (e) {
+    setStatus(els.apiTokenStatus, e.message, "error");
+  }
+}
+
 /* ---------- owner email setup ---------- */
 async function loadSetup() {
   try {
@@ -426,6 +502,8 @@ function openAuth(mode) {
   authEls.title.textContent = mode === "signup" ? "Create your account" : "Sign in";
   authEls.submit.textContent = mode === "signup" ? "Sign up" : "Sign in";
   authEls.toggle.textContent = mode === "signup" ? "Already have an account? Sign in" : "Need an account? Sign up";
+  // The what-we-use-your-email-for line is part of account creation only.
+  $("emailPurpose").hidden = mode !== "signup";
   authEls.pendingBox.hidden = true;
   setStatus(authEls.status, "");
   if (typeof els.authDialog.showModal === "function") els.authDialog.showModal();
@@ -449,9 +527,11 @@ authEls.form.addEventListener("submit", async (ev) => {
           : "Account created, but the verification email couldn't be sent yet — email sending isn't configured on this server. You can request another email below once it's set up.";
         setStatus(authEls.status, "");
       } else {
+        // Owner sign-up: verified immediately, API token issued with the account.
+        if (r.apiToken) pendingTokenReveal = r.apiToken;
         els.authDialog.close();
         await refreshMe();
-        showBanner("Welcome — you're signed in.");
+        showBanner("Welcome — you're signed in. Your API token is shown once in the API token section below.");
       }
     } else {
       const r = await api("/api/signin", { method: "POST", body: JSON.stringify({ email, password }) });
@@ -485,13 +565,14 @@ $("codeForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const status = $("codeStatus");
   try {
-    await api("/api/verify-code", {
+    const r = await api("/api/verify-code", {
       method: "POST",
       body: JSON.stringify({ email: authEls.email.value.trim(), code: $("aCode").value.trim() }),
     });
+    if (r.apiToken) pendingTokenReveal = r.apiToken;
     els.authDialog.close();
     await refreshMe();
-    showBanner("Email verified — you're signed in.");
+    showBanner("Email verified — you're signed in. Your API token is shown once in the API token section below.");
   } catch (e) {
     setStatus(status, e.message, "error");
   }
@@ -519,7 +600,16 @@ $("forgotForm").addEventListener("submit", async (ev) => {
 /* ---------- password reset landing ---------- */
 function initReset() {
   const params = new URLSearchParams(location.search);
-  if (params.get("verified") === "1") showBanner("Email verified — you're signed in.");
+  if (params.get("verified") === "1") {
+    showBanner("Email verified — you're signed in.");
+    // The /verify redirect parked the new API token in a one-time cookie;
+    // claim it now and show it once in the API token panel.
+    if (currentUser) {
+      api("/api/api-token/reveal", { method: "GET" })
+        .then((r) => { if (r.apiToken) showApiTokenReveal(r.apiToken); })
+        .catch(() => { /* nothing parked — nothing to show */ });
+    }
+  }
   if (params.get("verify_error") === "1") showBanner("That verification link is invalid or expired. Sign in and use Resend verification to get a new one.", true);
   const token = params.get("reset");
   if (token !== null && token !== undefined) {
@@ -540,10 +630,13 @@ els.resetForm.addEventListener("submit", async (ev) => {
     body.code = $("resetCode").value.trim();
   }
   try {
-    await api("/api/reset-password", { method: "POST", body: JSON.stringify(body) });
+    const r = await api("/api/reset-password", { method: "POST", body: JSON.stringify(body) });
+    if (r.apiToken) pendingTokenReveal = r.apiToken;
     els.resetPanel.hidden = true;
     await refreshMe();
-    showBanner("Password reset — you're signed in.");
+    showBanner(r.apiToken
+      ? "Password reset — you're signed in. Your API token is shown once in the API token section below."
+      : "Password reset — you're signed in.");
   } catch (e) {
     setStatus(els.resetStatus, e.message, "error");
   }
